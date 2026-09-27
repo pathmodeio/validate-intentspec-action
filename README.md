@@ -53,8 +53,9 @@ jobs:
 
 ## Versions
 
-- `@v1` — floating tag, always points at the latest v1.x release (currently `v1.2.4`). Use this unless you need to pin.
-- `@v1.2.4` — IntentSpec v1.2, current. Runs on Node 24; validation identical to v1.2.3.
+- `@v1` — floating tag, always points at the latest v1.x release (currently `v1.2.5`). Use this unless you need to pin.
+- `@v1.2.5` — IntentSpec v1.2, current. Reads the heading aliases in SPEC.md section 2: when `## Objective` is absent, `## Problem` and then `## Why` carry the objective, and `## Proposed outcome` stands in for an absent `## Outcomes`. `## What` is not an alias. A document using the canonical headings validates exactly as under v1.2.4.
+- `@v1.2.4` — IntentSpec v1.2. Runs on Node 24; validation identical to v1.2.3.
 - `@v1.2.1`–`@v1.2.3` — IntentSpec v1.2. Validate the normalized document, so a sectioned `intent.md` (lists under `##` headings) is read, not only its frontmatter. Tested against the published [normalization corpus](https://intentspec.org/normalization-corpus.json), so this Action reads a document the same way the other IntentSpec implementations do.
 - `@v1.2.0` — IntentSpec v1.2. Adds `scope` + `verification` fields and anchor resolution. Reads frontmatter only.
 - `@v1.1.0` — IntentSpec v1.1. Adds evidence field validation.

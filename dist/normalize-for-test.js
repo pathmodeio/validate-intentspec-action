@@ -60,8 +60,25 @@ function splitSections(body) {
 }
 const isListItem = (l) => /^\s*[-*]\s/.test(l);
 const stripMarker = (l) => l.replace(/^\s*[-*]\s+(\[.\]\s+)?/, '').trim();
+/**
+ * Headings that stand in for a canonical one when it is absent, in precedence order (SPEC.md 2).
+ * The first heading present is the section, even when it is empty, so a canonical heading always
+ * beats its aliases and an alias never merges with it.
+ */
+const HEADING_ALIASES = {
+    Objective: ['Problem', 'Why'],
+    Outcomes: ['Proposed outcome'],
+};
+function sectionOf(sections, heading) {
+    for (const candidate of [heading, ...(HEADING_ALIASES[heading] ?? [])]) {
+        const lines = sections.get(candidate);
+        if (lines)
+            return lines;
+    }
+    return [];
+}
 function listOf(sections, heading) {
-    return (sections.get(heading) ?? []).filter(isListItem).map(stripMarker).filter(Boolean);
+    return sectionOf(sections, heading).filter(isListItem).map(stripMarker).filter(Boolean);
 }
 function edgeCasesOf(sections) {
     const out = [];
@@ -113,7 +130,7 @@ function normalizeMarkdown(text, parseYaml) {
     if (title)
         doc.title = title;
     // Scalars: frontmatter wins. Lists: a non-empty section wins.
-    const sectionObjective = (sections.get('Objective') ?? []).join('\n').trim();
+    const sectionObjective = sectionOf(sections, 'Objective').join('\n').trim();
     if (!doc.objective && sectionObjective)
         doc.objective = sectionObjective;
     for (const [field, heading] of [
