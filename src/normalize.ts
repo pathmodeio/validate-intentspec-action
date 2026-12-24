@@ -2,8 +2,8 @@
  * Markdown IntentSpec -> the model a validator checks, per SPEC.md section 5.
  *
  * A copy of packages/intentspec-format/normalize.ts in the Pathmode repository, which `pathmode
- * validate` and the checker on intentspec.org use too. It is a port of the reference implementation,
- * https://github.com/pathmodeio/intentspec/blob/main/conformance/normalize.mjs. Edit it there first.
+ * validate` and the checker on intentspec.org use too. Edit it there first. The reference implementation,
+ * https://github.com/pathmodeio/intentspec/blob/main/conformance/normalize.mjs, is that file without types.
  * test/run.js runs the published normalization corpus against this file.
  *
  * Until v1.2.0 this Action validated only the YAML frontmatter, so it rejected a valid sectioned
@@ -167,23 +167,41 @@ const LIST_SECTIONS = [
 
 const isOtherListItem = (line: string) => /^\s*(?:\+|•|\d{1,9}[.)])\s+\S/.test(line);
 
+/** Labels a tool or a template writes. One with nothing under it is only empty. */
+const isKnownLabel = (line: string) => !!scopeField(line)
+    || /^\*\*(?:fastest check|manual checks?|shipped signal|regression guard|automated tests?|(?:e2e|unit) tests?):?\*\*\s*:?$/i.test(line.trim());
+
 /**
  * The text in a list section that is not part of an item: a paragraph, or one line of another kind of
- * list. It counts for nothing, so a reader has to be able to name it. Headings are structure, and so
- * is a label above items. A label in a section without items can only be what the author meant.
+ * list. It counts for nothing, so a reader has to be able to name it. Headings are structure, and in a
+ * labelled section so is a label. One with nothing under it, such as `**Run npm test**`, is what the
+ * author wanted to say. In the other sections a bold line groups nothing, so it is text.
  */
 export function textOutsideItems(lines: readonly string[], labelled = false): string[] {
-    const hasItems = itemsOf(lines, labelled).length > 0;
     const found: string[][] = [];
     let open: string[] | 'item' | null = null;
+    let bareLabel = '';
+    const endGroup = () => { if (bareLabel) found.push([bareLabel]); };
     for (const line of lines) {
         const text = line.trim();
-        if (isListItem(line)) { open = itemText(line) ? 'item' : null; continue; }
+        if (labelled && isLabel(line)) {
+            endGroup();
+            bareLabel = isKnownLabel(line) ? '' : text;
+            open = null;
+            continue;
+        }
+        if (isListItem(line)) {
+            open = itemText(line) ? 'item' : null;
+            if (open) bareLabel = '';
+            continue;
+        }
         if (open === 'item' && !endsItem(line, labelled)) continue;
-        if (!text || headingOf(text) || isThematicBreak(line) || (isLabel(line) && (labelled || hasItems))) { open = null; continue; }
+        if (!text || headingOf(text) || isThematicBreak(line)) { open = null; continue; }
+        bareLabel = '';
         if (open === null || open === 'item' || isOtherListItem(line)) found.push(open = [text]);
         else open.push(text);
     }
+    endGroup();
     return found.map(parts => parts.join(' ').replace(/\s+/g, ' '));
 }
 
@@ -214,24 +232,73 @@ export const unreadSentence = ({ heading, text }: Pick<UnreadText, 'heading' | '
     `Not read in "## ${heading}", where a list item starts with "-" or "*": ${quoted(text)}`;
 
 /**
- * For a validator: another kind of list, the text of a section that has no item at all, and an edge
- * case that says only half. A paragraph beside items is context, as SPEC.md section 5 says, and so is
- * a line in italics.
+ * For a validator: another kind of list, text on the line of a scope label, and the text of a section
+ * that has no item at all. A paragraph beside items is context, as SPEC.md section 5 says, and so is a
+ * line in italics.
  */
 function unreadWarnings(sections: Sections): string[] {
+    return unreadTextIn(sections).flatMap(({ field, heading, text, besideItems }) => {
+        const meant = text.filter(said => (besideItems ? isOtherListItem(said) || (field === 'scope' && !!scopeField(said)) : !/^([*_])(?!\1).*\1$/.test(said)));
+        return meant.length ? [unreadSentence({ heading, text: meant })] : [];
+    });
+}
+
+/** Edge cases that say only half. */
+function incompleteEdgeCaseWarnings(sections: Sections): string[] {
     const incomplete = itemsOf(sectionOf(sections, 'Edge Cases')).filter(item => !splitEdgeCase(item));
+    return incomplete.length ? [`Not read in "## Edge Cases", where an item is a scenario and its expected behavior, with ":" or "->" between them: ${quoted(incomplete)}`] : [];
+}
+
+const FIELD_HEADINGS = ['Objective', ...LIST_SECTIONS.map(({ heading }) => heading)];
+/** `## Edge cases` and `## Constraints:` as the heading they were probably meant to be. */
+function meantHeading(heading: string): string | undefined {
+    if (heading.length > 40) return undefined;
+    const said = heading.toLowerCase().split(/[\s:]+/).filter(Boolean).join(' ');
+    return FIELD_HEADINGS.find(known => known !== heading && known.toLowerCase() === said);
+}
+
+/** Sections with text that is not read, because the heading is spelled otherwise or stands twice. */
+function headingWarnings(body: string, sections: Sections): string[] {
+    const withText: { heading: string; at: number }[] = [];
+    const lastAt = new Map<string, number>();
+    let open = '';
+    body.split('\n').forEach((line, at) => {
+        const heading = headingOf(line);
+        if (heading && heading.level <= 2) {
+            open = heading.level === 2 ? heading.text : '';
+            if (open) lastAt.set(open, at);
+        } else if (open && line.trim()) {
+            withText.push({ heading: open, at: lastAt.get(open)! });
+            open = '';
+        }
+    });
+    const read = new Set(FIELD_HEADINGS.map(heading => headingReadFor(sections, heading)));
+    return [...new Set(withText.flatMap(({ heading, at }) => {
+        const meant = meantHeading(heading);
+        if (meant) return [`Not read: "## ${heading}". The heading is "## ${meant}", spelled exactly like that.`];
+        return read.has(heading) && lastAt.get(heading) !== at ? [`"## ${heading}" stands more than once. Only the last one is read.`] : [];
+    }))];
+}
+
+/**
+ * What the text says that the model leaves out, besides UnreadText, one sentence each. The readiness
+ * check quotes a lone half edge case itself, so `edgeCasesElsewhere` is whether there are whole ones.
+ */
+export function notInEffect(body: string, sections: Sections, declaredScope: unknown, edgeCasesElsewhere: boolean): string[] {
     return [
-        ...unreadTextIn(sections).flatMap(({ heading, text, besideItems }) => {
-            const meant = text.filter(said => (besideItems ? isOtherListItem(said) : !/^([*_])(?!\1).*\1$/.test(said)));
-            return meant.length ? [unreadSentence({ heading, text: meant })] : [];
-        }),
-        ...(incomplete.length ? [`Not read in "## Edge Cases", where an item is a scenario and its expected behavior, with ":" or "->" between them: ${quoted(incomplete)}`] : []),
+        ...headingWarnings(body, sections),
+        ...scopeWarnings(declaredScope, scopeOf(sectionOf(sections, 'Scope'))),
+        ...(edgeCasesElsewhere || itemsOf(sectionOf(sections, 'Edge Cases')).some(splitEdgeCase) ? incompleteEdgeCaseWarnings(sections) : []),
     ];
 }
 
+/** Characters that change how a line is shown. JSON.stringify escapes only the first 32. */
+const UNSEEN = /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
+
 /** The first few of some items, short enough for a message. */
 export const quoted = (items: readonly string[]) => items.slice(0, 3)
-    .map(item => JSON.stringify(item.length > 80 ? `${item.slice(0, 80)}…` : item)).join(', ')
+    .map(item => JSON.stringify(item.length > 80 ? `${item.slice(0, 80)}…` : item)
+        .replace(UNSEEN, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)).join(', ')
     + (items.length > 3 ? ` and ${items.length - 3} more` : '');
 
 const SEPARATOR = /->|→|:/;
@@ -312,7 +379,7 @@ const scopeKey = (scope: unknown) => {
 };
 
 /** What a Scope section says that is not in effect, one sentence each, so no limit vanishes without a word. */
-export function scopeWarnings(declared: unknown, { scope, ignored }: ScopeReading): string[] {
+function scopeWarnings(declared: unknown, { scope, ignored }: ScopeReading): string[] {
     const differ = Object.keys(scope).length > 0 && !listsNothing(declared) && scopeKey(declared) !== scopeKey(scope);
     return [
         ...(differ ? ['The frontmatter scope and the "## Scope" section differ. The frontmatter is the one in effect.'] : []),
@@ -388,7 +455,7 @@ export function normalizeIntentMd(content: string, parseYaml: (yaml: string) => 
 
     // Scope follows the scalar rule: v1.2 defined it only in the frontmatter.
     const scope = scopeOf(sectionOf(sections, 'Scope'));
-    const warnings = [...scopeWarnings(doc.scope, scope), ...unreadWarnings(sections)];
+    const warnings = [...headingWarnings(clean, sections), ...scopeWarnings(doc.scope, scope), ...unreadWarnings(sections), ...incompleteEdgeCaseWarnings(sections)];
     if (Object.keys(scope.scope).length && listsNothing(doc.scope)) doc.scope = scope.scope;
 
     return { ok: true, doc, warnings };
