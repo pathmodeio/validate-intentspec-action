@@ -12,9 +12,8 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
-import { load as parseYaml } from 'js-yaml';
 import Ajv from 'ajv';
-import { normalizeIntentMd } from './normalize';
+import { hasFrontmatter, NO_FRONTMATTER, readDocument } from './readDocument';
 import { unknownFieldWarnings } from './unknownFields';
 // import addFormats from 'ajv-formats';
 
@@ -80,10 +79,10 @@ const validateIntent = async (file: string) => {
         // serialization real templates produce) was rejected for "missing" fields it visibly
         // contained. The spec is explicit that a frontmatter-only validator is the defective
         // party, and this Action was that validator.
-        const normalized = normalizeIntentMd(content, (y) => parseYaml(y));
+        const normalized = readDocument(content);
         if (!normalized.ok) {
             console.error(chalk.red(`❌ Invalid IntentSpec: ${file}`));
-            console.error(chalk.yellow(`- ${normalized.error}`));
+            console.error(chalk.yellow(`- ${normalized.error}${normalized.line ? ` (line ${normalized.line})` : ''}`));
             process.exit(1);
         }
         const data = normalized.doc;
@@ -121,6 +120,7 @@ const validateIntent = async (file: string) => {
                 const errorPath = (err as any).instancePath || (err as any).dataPath || 'Root';
                 console.error(chalk.yellow(`- ${errorPath} ${err.message}`));
             });
+            if (!hasFrontmatter(content)) console.error(chalk.yellow(`- ${NO_FRONTMATTER}`));
             process.exit(1);
         }
     } catch (error) {

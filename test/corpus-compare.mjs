@@ -15,6 +15,9 @@
  * nothing, and a missing field says nothing. A parser that returns `[]` for both can pass
  * `{ keepEmptyLists: false }`, which gives up that check and says so where it is called.
  *
+ * So is an edge case with no expected behavior, which section 5 drops. A parser that keeps one to
+ * show it to its author can pass `{ dropIncompleteEdgeCases: true }`, on the same terms.
+ *
  * Fields an implementation adds beyond `comparedFields` are ignored. A parser is free to carry
  * identifiers, source markers, or internal state; it is not free to disagree about the model.
  */
@@ -42,7 +45,7 @@ export function flattenVerification(value) {
 }
 
 /** Reduce any parser's output to the fields the corpus compares. */
-export function project(parsed, comparedFields, { keepEmptyLists = true } = {}) {
+export function project(parsed, comparedFields, { keepEmptyLists = true, dropIncompleteEdgeCases = false } = {}) {
     const out = {};
     if (!parsed || typeof parsed !== 'object') return out;
 
@@ -71,7 +74,7 @@ export function project(parsed, comparedFields, { keepEmptyLists = true } = {}) 
                     scenario: String(ec?.scenario ?? '').trim(),
                     expectedBehavior: String(ec?.expectedBehavior ?? '').trim(),
                 }))
-                .filter(ec => ec.scenario && ec.expectedBehavior);
+                .filter(ec => !dropIncompleteEdgeCases || (ec.scenario && ec.expectedBehavior));
             if (cases.length) out.edgeCases = cases;
             continue;
         }

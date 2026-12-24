@@ -10,51 +10,112 @@
  * intent.md. The spec calls that a defect in the validator.
  */
 
-const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n)?([\s\S]*)$/;
+// ── What a line is ──────────────────────────────────────────────────────────
+// String operations where a regex would backtrack: these run on files nobody has checked.
 
-/** Fences first, then comments: a `<!--` inside a fence must not open a comment that eats prose. */
-function stripNonContent(body: string): string {
+/** A heading of any level, with or without text. */
+export function headingOf(line: string): { level: number; text: string } | null {
+    const marks = line.match(/^#{1,6}(?=\s|$)/);
+    return marks ? { level: marks[0].length, text: line.slice(marks[0].length).trim() } : null;
+}
+
+/** `---`, `***` or `___`, three or more, with or without spaces between them. */
+export const isThematicBreak = (line: string) => /^(?:-{3,}|\*{3,}|_{3,})$/.test(line.replace(/\s+/g, ''));
+
+/** `-` or `*`, followed by whitespace or nothing. */
+export const isListItem = (line: string) => /^\s*[-*](?:\s|$)/.test(line) && !isThematicBreak(line);
+
+/** The text of an item's first line, without its marker and checkbox. */
+export const itemText = (line: string) => line.trim().slice(1).trim().replace(/^\[.\](?:\s+|$)/, '');
+
+/** A line that is only bold text, with an optional colon: `**Fastest check**:`. */
+export const isLabel = (line: string) => /^\*\*[^*]+\*\*\s*:?$/.test(line.trim());
+
+/**
+ * Whether a line cannot belong to the item above it. Besides blank lines, items and headings, these
+ * are what interrupts a paragraph in CommonMark (a thematic break, a quote, another kind of list),
+ * and labels. Outside Scope and Verification an indented label is still the item's own text.
+ */
+export function endsItem(line: string, labelled = false): boolean {
+    const text = line.trim();
+    return !text || isListItem(line) || isThematicBreak(line) || headingOf(text) !== null
+        || /^(?:>|\+\s|1[.)]\s)/.test(text)
+        || (isLabel(line) && (labelled || !/^\s/.test(line)));
+}
+
+export interface Fence { char: string; length: number }
+
+/** A line that opens a fenced block. Inline code such as ```` ```npm test``` ```` does not. */
+export function opensFence(line: string): Fence | null {
+    const marks = line.match(/^\s*(`{3,}|~{3,})/);
+    if (!marks || (marks[1][0] === '`' && line.slice(marks[0].length).includes('`'))) return null;
+    return { char: marks[1][0], length: marks[1].length };
+}
+
+/** Only the fence itself closes a block: text after the marker opens one. */
+export function closesFence(line: string, fence: Fence): boolean {
+    const text = line.trim();
+    return text.length >= fence.length && [...text].every(char => char === fence.char);
+}
+
+// ── What a body says ────────────────────────────────────────────────────────
+
+export function stripFences(body: string): string {
     const out: string[] = [];
-    let fence: { char: string; len: number } | null = null;
+    let fence: Fence | null = null;
     for (const line of body.split('\n')) {
-        const marker = line.match(/^\s*(`{3,}|~{3,})/);
-        if (marker) {
-            const char = marker[1][0];
-            const len = marker[1].length;
-            if (!fence) fence = { char, len };
-            // Text after the marker opens a block, it does not close one.
-            else if (char === fence.char && len >= fence.len && !line.trim().slice(len)) fence = null;
-            continue;
-        }
+        if (fence) { if (closesFence(line, fence)) fence = null; continue; }
+        fence = opensFence(line);
         if (!fence) out.push(line);
     }
-    const withoutFences = out.join('\n');
-    const withoutComments = withoutFences.replace(/<!--[\s\S]*?-->/g, '');
-    const dangling = withoutComments.indexOf('<!--');
-    return dangling === -1 ? withoutComments : withoutComments.slice(0, dangling);
+    return out.join('\n');
 }
+
+/** A comment that is never closed runs to the end of the document. */
+export function stripComments(body: string): string {
+    let out = '';
+    let from = 0;
+    for (;;) {
+        const open = body.indexOf('<!--', from);
+        if (open === -1) return out + body.slice(from);
+        out += body.slice(from, open);
+        const close = body.indexOf('-->', open + 4);
+        if (close === -1) return out;
+        from = close + 3;
+    }
+}
+
+/**
+ * A body without its fenced blocks and comments, which are examples and instructions rather than the
+ * author's spec. A YAML list or a ` * @brief` line in a fence once became an outcome, and an untouched
+ * template passed on the strength of a comment explaining what an objective is.
+ *
+ * Fences go first: a `<!--` inside one must not open a comment that eats prose.
+ */
+export const contentOf = (body: string) => stripComments(stripFences(body));
 
 type Sections = Map<string, string[]>;
 
-/** String operations rather than one regex, which takes quadratic time on a long run of spaces. */
-function headingText(line: string): string | null {
-    return /^##\s/.test(line) && line.slice(2).trim() ? line.slice(2).trim() : null;
-}
-
-function splitSections(body: string): Sections {
+/** `##` opens a section, and `#` or a `##` without text ends one. The last of two equal headings counts. */
+export function splitSections(body: string): Sections {
     const sections: Sections = new Map();
     let current: string[] | null = null;
     for (const line of body.split('\n')) {
-        const heading = headingText(line);
-        if (heading) { current = []; sections.set(heading, current); continue; }
-        if (/^#\s+/.test(line)) { current = null; continue; }
-        if (current) current.push(line);
+        const heading = headingOf(line);
+        if (!heading || heading.level > 2) { current?.push(line); continue; }
+        current = heading.level === 2 && heading.text ? [] : null;
+        if (current) sections.set(heading.text, current);
     }
     return sections;
 }
 
-const isListItem = (l: string) => /^\s*[-*]\s/.test(l);
-const stripMarker = (l: string) => l.replace(/^\s*[-*]\s+(\[.\]\s+)?/, '').trim();
+export function titleOf(body: string): string | undefined {
+    for (const line of body.split('\n')) {
+        const heading = headingOf(line);
+        if (heading?.level === 1 && heading.text) return heading.text;
+    }
+    return undefined;
+}
 
 /**
  * Headings that stand in for a canonical one when it is absent, in precedence order (SPEC.md 5).
@@ -74,66 +135,96 @@ function sectionOf(sections: Sections, heading: string): string[] {
     return [];
 }
 
-const isHeading = (l: string) => /^#{1,6}\s/.test(l.trim());
-/** A line that is only bold text, with an optional colon: `**Fastest check**:`. */
-const isLabel = (l: string) => /^\*\*[^*]+\*\*\s*:?$/.test(l.trim());
-const oneSpace = (text: string) => text.replace(/\s+/g, ' ');
-
 /**
- * The list items in some lines. An item runs over the lines that follow it until a blank line,
- * another item, a heading, or a label where the section has them (SPEC.md 5). Reading only the
- * first line turned "Never charge a card / unless the customer confirms" into its opposite.
+ * The list items in some lines, each read over all the lines it wraps to. Reading only the first
+ * line turned "Never charge a card / unless the customer confirms" into its opposite. A marker with
+ * no text beside it is not an item, and ends the one above.
  */
-function itemsOf(lines: string[], { labels = false } = {}): string[] {
+function itemsOf(lines: string[], labelled = false): string[] {
     const items: string[][] = [];
-    let open = false;
+    let open: string[] | null = null;
     for (const line of lines) {
         if (isListItem(line)) {
-            const text = stripMarker(line);
-            if (text) items.push([text]);
-            open = Boolean(text);
-        } else if (!line.trim() || isHeading(line) || (labels && isLabel(line))) {
-            open = false;
-        } else if (open) {
-            items[items.length - 1].push(line.trim());
+            const text = itemText(line);
+            open = text ? [text] : null;
+            if (open) items.push(open);
+        } else if (endsItem(line, labelled)) open = null;
+        else open?.push(line.trim());
+    }
+    return items.map(parts => parts.join(' '));
+}
+
+/** Lists written with another marker count for nothing, which their author cannot see. */
+function otherListWarnings(sections: Sections): string[] {
+    return ['Outcomes', 'Constraints', 'Edge Cases', 'Health Metrics', 'Scope', 'Verification'].flatMap(heading => {
+        const other = sectionOf(sections, heading).map(line => line.trim()).filter(line => /^(?:\+|•|\d{1,9}[.)])\s+\S/.test(line));
+        if (!other.length) return [];
+        return `Not read in "## ${heading}": ${quoted(other)}. A list item starts with "-" or "*".`;
+    });
+}
+
+/** The first few of some items, short enough for a message. */
+const quoted = (items: string[]) => items.slice(0, 3)
+    .map(item => JSON.stringify(item.length > 80 ? `${item.slice(0, 80)}…` : item)).join(', ')
+    + (items.length > 3 ? ` and ${items.length - 3} more` : '');
+
+const SEPARATOR = /->|→|:/;
+
+/**
+ * An edge case as its two halves, or null when it states no expected behavior. Bold text at the start
+ * is the scenario, with the colon inside or outside it. Otherwise the first separator splits the item.
+ */
+export function splitEdgeCase(item: string): { scenario: string; expectedBehavior: string } | null {
+    const close = item.startsWith('**') ? item.indexOf('**', 3) : -1;
+    if (close !== -1) {
+        const bold = item.slice(2, close).trim();
+        const rest = item.slice(close + 2).trim();
+        const separator = bold.endsWith(':') ? '' : rest.match(/^(?:->|→|:)/)?.[0];
+        if (separator !== undefined) {
+            const scenario = bold.replace(/:$/, '').trim();
+            const expectedBehavior = rest.slice(separator.length).trim();
+            return scenario && expectedBehavior ? { scenario, expectedBehavior } : null;
         }
     }
-    return items.map(parts => (parts.length === 1 ? parts[0] : parts.map(oneSpace).join(' ')));
+    const separator = item.slice(1).match(SEPARATOR);
+    if (!separator) return null;
+    const at = separator.index! + 1;
+    const expectedBehavior = item.slice(at + separator[0].length).trim();
+    return expectedBehavior ? { scenario: item.slice(0, at).trim(), expectedBehavior } : null;
 }
 
-const listOf = (sections: Sections, heading: string) => itemsOf(sectionOf(sections, heading));
-
-function edgeCasesOf(sections: Sections): { scenario: string; expectedBehavior: string }[] {
-    const out: { scenario: string; expectedBehavior: string }[] = [];
-    for (const raw of listOf(sections, 'Edge Cases')) {
-        const bold = raw.match(/^\*\*(.+?)\*\*:\s*(.+)$/);
-        if (bold) { out.push({ scenario: bold[1].trim(), expectedBehavior: bold[2].trim() }); continue; }
-        // `:` is accepted too: the shipped Pathmode parsers have always taken it, and the corpus
-        // caught this reference disagreeing with them on 2026-08-30.
-        const arrow = raw.match(/^(.+?)\s*(?:->|→|:)\s*(.+)$/);
-        if (arrow) out.push({ scenario: arrow[1].trim(), expectedBehavior: arrow[2].trim() });
-        // An item with no expected behavior is not an edge case; it is dropped (SPEC.md 5).
-    }
-    return out;
+export interface ScopeReading {
+    scope: { inScope?: string[]; outOfScope?: string[] };
+    /** Items under another label, or under none, which are not part of the model. */
+    ignored: { label: string; items: string[] }[];
 }
 
-/** Verification flattens to an array of strings: labels are readability, not model (SPEC.md 5). */
-const verificationOf = (sections: Sections) => itemsOf(sectionOf(sections, 'Verification'), { labels: true });
-
-/** Scope items belong to the label above them. Under any other label, or none, they are ignored. */
-function scopeOf(sections: Sections): { inScope?: string[]; outOfScope?: string[] } {
-    const groups: { inScope: string[]; outOfScope: string[] } = { inScope: [], outOfScope: [] };
-    let group: 'inScope' | 'outOfScope' | null = null;
-    for (const line of sectionOf(sections, 'Scope')) {
+/**
+ * Scope items belong to the label above them. Under any other label, or none, they are ignored: a
+ * note must not become a limit, or a permission. They are returned, so a reader can say so.
+ */
+export function scopeOf(lines: readonly string[]): ScopeReading {
+    const groups: { label: string; field?: 'inScope' | 'outOfScope'; lines: string[] }[] = [{ label: '', lines: [] }];
+    for (const line of lines) {
         const text = line.trim();
-        if (/^\*\*in scope\b/i.test(text)) group = 'inScope';
-        else if (/^\*\*out of scope\b/i.test(text)) group = 'outOfScope';
-        else if (isLabel(line)) group = null;
-        else if (group) groups[group].push(line);
+        const field = /^\*\*in scope\b/i.test(text) ? 'inScope' : /^\*\*out of scope\b/i.test(text) ? 'outOfScope' : undefined;
+        if (field || isLabel(line)) groups.push({ label: text.replace(/[*:]/g, '').trim(), field, lines: [] });
+        else groups[groups.length - 1].lines.push(line);
     }
-    return Object.fromEntries(Object.entries(groups)
-        .map(([field, lines]) => [field, itemsOf(lines)])
-        .filter(([, items]) => items.length));
+    const reading: ScopeReading = { scope: {}, ignored: [] };
+    for (const { label, field, lines: grouped } of groups) {
+        const items = itemsOf(grouped, true);
+        if (!items.length) continue;
+        if (field) reading.scope[field] = [...(reading.scope[field] ?? []), ...items];
+        else reading.ignored.push({ label, items });
+    }
+    return reading;
+}
+
+function ignoredScopeWarnings(ignored: ScopeReading['ignored']): string[] {
+    return ignored.map(({ label, items }) => `Not in effect in "## Scope": ${quoted(items)}. `
+        + `${items.length === 1 ? 'It stands' : 'They stand'} under ${label ? `the label ${JSON.stringify(label.slice(0, 80))}` : 'no label'}, `
+        + 'and only items directly under "In scope" or "Out of scope" count.');
 }
 
 /** True when a frontmatter scope is missing or lists nothing. A malformed one is left for the schema. */
@@ -144,42 +235,65 @@ function listsNothing(scope: unknown): boolean {
     return [inScope, outOfScope].every(list => list == null || (Array.isArray(list) && list.length === 0));
 }
 
+/** Shallow on purpose: YAML aliases can make a few lines expand to millions of values, or to a circle. */
 const scopeKey = (scope: unknown) => {
-    const { inScope, outOfScope } = (scope ?? {}) as Record<string, unknown>;
-    return JSON.stringify([inScope ?? [], outOfScope ?? []]);
+    const { inScope, outOfScope } = scope as Record<string, unknown>;
+    return JSON.stringify([inScope, outOfScope].map(list => (Array.isArray(list) ? list : list == null ? [] : [list])
+        .map(item => (typeof item === 'string' ? item.trim() : null))));
 };
+
+/** What a Scope section says that is not in effect, one sentence each, so no limit vanishes without a word. */
+export function scopeWarnings(declared: unknown, { scope, ignored }: ScopeReading): string[] {
+    const differ = Object.keys(scope).length > 0 && !listsNothing(declared) && scopeKey(declared) !== scopeKey(scope);
+    return [
+        ...(differ ? ['The frontmatter scope and the "## Scope" section differ. The frontmatter is the one in effect.'] : []),
+        ...ignoredScopeWarnings(ignored),
+    ];
+}
 
 export type NormalizeResult =
     | { ok: true; doc: Record<string, unknown>; warnings: string[] }
     | { ok: false; error: string };
 
+/** The same file must read the same on Windows, so a byte order mark and line endings go first. */
+export const plainText = (content: string) => content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+
+const isDelimiter = (line: string) => line.trimEnd() === '---';
+
+/** The YAML text, or null when the document has no frontmatter, and the body. `closed` is false when a block never ends. */
+export function splitFrontmatter(content: string): { yaml: string | null; body: string; closed: boolean } {
+    const lines = plainText(content).split('\n');
+    if (!isDelimiter(lines[0])) return { yaml: null, body: lines.join('\n'), closed: true };
+    const end = lines.findIndex((line, i) => i > 0 && isDelimiter(line));
+    return end === -1
+        ? { yaml: lines.slice(1).join('\n'), body: '', closed: false }
+        : { yaml: lines.slice(1, end).join('\n'), body: lines.slice(end + 1).join('\n'), closed: true };
+}
+
 /** Parse a markdown IntentSpec into the model. `parseYaml` turns the frontmatter text into a value. */
 export function normalizeIntentMd(content: string, parseYaml: (yaml: string) => unknown): NormalizeResult {
-    const text = content.replace(/^\uFEFF/, '');
+    const { yaml, body, closed } = splitFrontmatter(content);
+    // Malformed frontmatter fails the whole document; never fall back to the body (SPEC.md 5).
+    if (!closed) return { ok: false, error: 'frontmatter is not closed by a --- delimiter' };
     let frontmatter: Record<string, unknown> = {};
-    let body = text;
-
-    if (/^---\r?\n/.test(text)) {
-        const match = text.match(FRONTMATTER_RE);
-        // Malformed frontmatter fails the whole document; never fall back to the body (SPEC.md 5).
-        if (!match) return { ok: false, error: 'frontmatter is not closed by a --- delimiter' };
+    if (yaml !== null) {
+        let parsed: unknown;
         try {
-            const parsed = parseYaml(match[1]);
-            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                frontmatter = parsed as Record<string, unknown>;
-            }
+            parsed = parseYaml(yaml);
         } catch (e) {
             return { ok: false, error: `frontmatter is not valid YAML: ${(e as Error).message}` };
         }
-        body = match[2] ?? '';
+        if (parsed != null && (typeof parsed !== 'object' || Array.isArray(parsed))) {
+            return { ok: false, error: 'frontmatter is not a set of fields such as "id: my-intent"' };
+        }
+        frontmatter = (parsed ?? {}) as Record<string, unknown>;
     }
 
-    const clean = stripNonContent(body);
+    const clean = contentOf(body);
     const sections = splitSections(clean);
     const doc: Record<string, unknown> = { ...frontmatter };
 
-    const h1 = clean.match(/^#\s+(.+)$/m);
-    const title = frontmatter.title ?? frontmatter.userGoal ?? (h1 ? h1[1].trim() : undefined);
+    const title = frontmatter.title ?? frontmatter.userGoal ?? titleOf(clean);
     if (title) doc.title = title;
 
     // Scalars: frontmatter wins. Lists: a non-empty section wins.
@@ -191,25 +305,22 @@ export function normalizeIntentMd(content: string, parseYaml: (yaml: string) => 
         ['constraints', 'Constraints'],
         ['healthMetrics', 'Health Metrics'],
     ]) {
-        const fromSection = listOf(sections, heading);
+        const fromSection = itemsOf(sectionOf(sections, heading));
         if (fromSection.length) doc[field] = fromSection;
     }
 
-    const edgeCases = edgeCasesOf(sections);
+    // An item with no expected behavior is not an edge case; it is dropped (SPEC.md 5).
+    const edgeCases = itemsOf(sectionOf(sections, 'Edge Cases')).map(splitEdgeCase).filter(Boolean);
     if (edgeCases.length) doc.edgeCases = edgeCases;
 
-    const verification = verificationOf(sections);
+    // Verification flattens to an array of strings: labels are readability, not model (SPEC.md 5).
+    const verification = itemsOf(sectionOf(sections, 'Verification'), true);
     if (verification.length) doc.verification = verification;
 
     // Scope follows the scalar rule: v1.2 defined it only in the frontmatter.
-    const warnings: string[] = [];
-    const sectionScope = scopeOf(sections);
-    if (Object.keys(sectionScope).length) {
-        if (listsNothing(doc.scope)) doc.scope = sectionScope;
-        else if (scopeKey(doc.scope) !== scopeKey(sectionScope)) {
-            warnings.push('The frontmatter scope and the "## Scope" section differ. The frontmatter is the one in effect.');
-        }
-    }
+    const scope = scopeOf(sectionOf(sections, 'Scope'));
+    const warnings = [...scopeWarnings(doc.scope, scope), ...otherListWarnings(sections)];
+    if (Object.keys(scope.scope).length && listsNothing(doc.scope)) doc.scope = scope.scope;
 
     return { ok: true, doc, warnings };
 }

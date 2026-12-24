@@ -81,7 +81,7 @@ Both cases were already non-conformant, so this is a validator fix rather than a
 ```bash
 npm ci
 npm run build          # bundles src/ into dist/ via ncc, then copies the schema
-npm test               # fixtures + anchor corpus + drift against intentspec.org
+npm test               # fixtures + both corpora + drift against intentspec.org
 SKIP_DRIFT=1 npm test  # same, without the network calls
 ```
 
@@ -89,7 +89,7 @@ SKIP_DRIFT=1 npm test  # same, without the network calls
 it and fails on any diff. Build with the Node major in `.nvmrc`, or that byte
 comparison will flag a difference that is only a toolchain difference.
 
-`src/schema.json` and `test/anchors-corpus.json` are copies. The originals live on
-the site and are published at `https://intentspec.org/schema.json` and
-`https://intentspec.org/anchors-corpus.json`; the weekly drift job fails if a copy
-here falls behind. Sync from the site, rebuild, then release.
+`src/schema.json`, `test/anchors-corpus.json` and `test/normalization-corpus.json` are
+copies. The originals live on the site and are published at `https://intentspec.org/schema.json`,
+`https://intentspec.org/anchors-corpus.json` and `https://intentspec.org/normalization-corpus.json`;
+the weekly drift job fails if a copy here falls behind. Sync from the site, rebuild, then release.
