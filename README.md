@@ -46,6 +46,7 @@ jobs:
 - **Anchor resolution (v1.2):** anchors must point at sections that exist — `outcome:3` in a two-outcome spec fails, as does anchoring `userGoal` when the spec has none.
 - **Unknown fields:** a top-level frontmatter field IntentSpec does not define gets a warning annotation, with a suggestion when it looks like a typo (`edgecases` for `edgeCases`). Warnings never fail the check.
 - **Two different scopes (v1.3):** a `## Scope` section that differs from the frontmatter `scope` gets a warning, because the frontmatter is the one in effect.
+- **Text that is not read (v1.3):** a paragraph or numbered list where a list item belongs, an edge case with no expected behavior, and a heading that is misspelled or stands twice each get a warning that quotes them.
 
 ## Why use this?
 
@@ -55,9 +56,9 @@ jobs:
 
 ## Versions
 
-- `@v1` — floating tag, always points at the latest v1.x release (currently `v1.2.6`). Use this unless you need to pin.
-- `@v1.3.0` — IntentSpec v1.3, not released yet. Reads `## Scope` when the frontmatter has none, reads a list item that wraps over several lines whole, and warns when two scopes differ. The schema is unchanged.
-- `@v1.2.6` — IntentSpec v1.2, current. Warns about top-level frontmatter fields IntentSpec does not define, with a suggestion for likely typos. Which files pass or fail is the same as v1.2.5.
+- `@v1` — floating tag, always points at the latest v1.x release (currently `v1.3.0`). Use this unless you need to pin.
+- `@v1.3.0` — IntentSpec v1.3, current. Reads `## Scope` when the frontmatter has none, and reads a list item that wraps over several lines whole. Warns when two scopes differ, and names text in a list section that it does not read. The schema is unchanged.
+- `@v1.2.6` — IntentSpec v1.2. Warns about top-level frontmatter fields IntentSpec does not define, with a suggestion for likely typos. Which files pass or fail is the same as v1.2.5.
 - `@v1.2.5` — IntentSpec v1.2. Reads the heading aliases in SPEC.md section 2: when `## Objective` is absent, `## Problem` and then `## Why` carry the objective, and `## Proposed outcome` stands in for an absent `## Outcomes`. `## What` is not an alias. A document using the canonical headings validates exactly as under v1.2.4.
 - `@v1.2.4` — IntentSpec v1.2. Runs on Node 24; validation identical to v1.2.3.
 - `@v1.2.1`–`@v1.2.3` — IntentSpec v1.2. Validate the normalized document, so a sectioned `intent.md` (lists under `##` headings) is read, not only its frontmatter. Tested against the published [normalization corpus](https://intentspec.org/normalization-corpus.json), so this Action reads a document the same way the other IntentSpec implementations do.
