@@ -234,6 +234,34 @@
       }
     },
     {
+      "name": "spaces inside a line are kept",
+      "why": "Two spaces can be part of a file name. Read as one, a limit on this file would name another.",
+      "markdown": "---\nid: s\nstatus: draft\n---\n\n# Keep Order  History.csv\n\n## Outcomes\n\n- The report opens Order  History.csv\n\n## Constraints\n\n- Never delete Order  History.csv  \n   or Order\tHistory.csv\n\n## Scope\n\n**Out of scope:**\n- Order  History.csv\n\n## Edge Cases\n\n- **Order  History.csv is missing**: ask for Order  History.csv\n\n## Verification\n\n- Open Order  History.csv\n",
+      "normalized": {
+        "title": "Keep Order  History.csv",
+        "outcomes": [
+          "The report opens Order  History.csv"
+        ],
+        "constraints": [
+          "Never delete Order  History.csv or Order\tHistory.csv"
+        ],
+        "scope": {
+          "outOfScope": [
+            "Order  History.csv"
+          ]
+        },
+        "edgeCases": [
+          {
+            "scenario": "Order  History.csv is missing",
+            "expectedBehavior": "ask for Order  History.csv"
+          }
+        ],
+        "verification": [
+          "Open Order  History.csv"
+        ]
+      }
+    },
+    {
       "name": "a heading or a label ends a list item, and a label can say anything",
       "why": "Folding the next label into the check above it changes what the check says. Dropping items under an unfamiliar label loses them.",
       "markdown": "---\nid: t\nstatus: draft\n---\n\n# Title T\n\n## Constraints\n\n- Never charge twice\n### Storage\n- Never store a card number\n\n## Verification\n\n**Fastest check**\n- Run the payment tests\n**Smoke test**:\n- Pay once in staging\n",

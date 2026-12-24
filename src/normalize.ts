@@ -202,7 +202,7 @@ export function textOutsideItems(lines: readonly string[], labelled = false): st
         else open.push(text);
     }
     endGroup();
-    return found.map(parts => parts.join(' ').replace(/\s+/g, ' '));
+    return found.map(parts => parts.join(' '));
 }
 
 export interface UnreadText {

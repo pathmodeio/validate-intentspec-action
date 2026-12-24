@@ -224,7 +224,7 @@ function textOutsideItems(lines, labelled = false) {
             open.push(text);
     }
     endGroup();
-    return found.map(parts => parts.join(' ').replace(/\s+/g, ' '));
+    return found.map(parts => parts.join(' '));
 }
 /** Everything in the list sections that is not an item, in section order. `ignored`: lines a writer adds. */
 function unreadTextIn(sections, ignored = () => false) {
