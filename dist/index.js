@@ -10168,7 +10168,7 @@ else {
  * intent.md. The spec calls that a defect in the validator.
  */
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.plainText = exports.contentOf = exports.isLabel = exports.itemText = exports.isListItem = exports.isThematicBreak = void 0;
+exports.plainText = exports.quoted = exports.unreadSentence = exports.sectionOf = exports.headingReadFor = exports.SECTION_ALIASES = exports.contentOf = exports.isLabel = exports.itemText = exports.isListItem = exports.isThematicBreak = void 0;
 exports.headingOf = headingOf;
 exports.endsItem = endsItem;
 exports.opensFence = opensFence;
@@ -10177,6 +10177,9 @@ exports.stripFences = stripFences;
 exports.stripComments = stripComments;
 exports.splitSections = splitSections;
 exports.titleOf = titleOf;
+exports.itemsOf = itemsOf;
+exports.textOutsideItems = textOutsideItems;
+exports.unreadTextIn = unreadTextIn;
 exports.splitEdgeCase = splitEdgeCase;
 exports.scopeOf = scopeOf;
 exports.scopeWarnings = scopeWarnings;
@@ -10291,20 +10294,19 @@ function titleOf(body) {
 /**
  * Headings that stand in for a canonical one when it is absent, in precedence order (SPEC.md 5).
  * The first heading present is the section, even when it is empty, so a canonical heading always
- * beats its aliases and an alias never merges with it.
+ * beats its aliases and an alias never merges with it. `Problem` and `Proposed outcome` are Claude
+ * Academy's proto-spec vocabulary, and `Why` is the What/Why shape built on it. `What` usually states
+ * the solution, so it is no alias for outcomes (standInHeadings.ts).
  */
-const HEADING_ALIASES = {
+exports.SECTION_ALIASES = {
     Objective: ['Problem', 'Why'],
     Outcomes: ['Proposed outcome'],
 };
-function sectionOf(sections, heading) {
-    for (const candidate of [heading, ...(HEADING_ALIASES[heading] ?? [])]) {
-        const lines = sections.get(candidate);
-        if (lines)
-            return lines;
-    }
-    return [];
-}
+/** The heading a field is read from: its own when present, else its first alias present. */
+const headingReadFor = (sections, heading) => [heading, ...(exports.SECTION_ALIASES[heading] ?? [])].find(candidate => sections.has(candidate));
+exports.headingReadFor = headingReadFor;
+const sectionOf = (sections, heading) => sections.get((0, exports.headingReadFor)(sections, heading) ?? '') ?? [];
+exports.sectionOf = sectionOf;
 /**
  * The list items in some lines, each read over all the lines it wraps to. Reading only the first
  * line turned "Never charge a card / unless the customer confirms" into its opposite. A marker with
@@ -10327,19 +10329,80 @@ function itemsOf(lines, labelled = false) {
     }
     return items.map(parts => parts.join(' '));
 }
-/** Lists written with another marker count for nothing, which their author cannot see. */
-function otherListWarnings(sections) {
-    return ['Outcomes', 'Constraints', 'Edge Cases', 'Health Metrics', 'Scope', 'Verification'].flatMap(heading => {
-        const other = sectionOf(sections, heading).map(line => line.trim()).filter(line => /^(?:\+|•|\d{1,9}[.)])\s+\S/.test(line));
-        if (!other.length)
+/** The sections read as list items (SPEC.md 5). In a labelled one, a bold line groups the items below it. */
+const LIST_SECTIONS = [
+    { field: 'outcomes', heading: 'Outcomes', labelled: false },
+    { field: 'constraints', heading: 'Constraints', labelled: false },
+    { field: 'edgeCases', heading: 'Edge Cases', labelled: false },
+    { field: 'healthMetrics', heading: 'Health Metrics', labelled: false },
+    { field: 'scope', heading: 'Scope', labelled: true },
+    { field: 'verification', heading: 'Verification', labelled: true },
+];
+const isOtherListItem = (line) => /^\s*(?:\+|•|\d{1,9}[.)])\s+\S/.test(line);
+/**
+ * The text in a list section that is not part of an item: a paragraph, or one line of another kind of
+ * list. It counts for nothing, so a reader has to be able to name it. Headings are structure, and so
+ * is a label above items. A label in a section without items can only be what the author meant.
+ */
+function textOutsideItems(lines, labelled = false) {
+    const hasItems = itemsOf(lines, labelled).length > 0;
+    const found = [];
+    let open = null;
+    for (const line of lines) {
+        const text = line.trim();
+        if ((0, exports.isListItem)(line)) {
+            open = (0, exports.itemText)(line) ? 'item' : null;
+            continue;
+        }
+        if (open === 'item' && !endsItem(line, labelled))
+            continue;
+        if (!text || headingOf(text) || (0, exports.isThematicBreak)(line) || ((0, exports.isLabel)(line) && (labelled || hasItems))) {
+            open = null;
+            continue;
+        }
+        if (open === null || open === 'item' || isOtherListItem(line))
+            found.push(open = [text]);
+        else
+            open.push(text);
+    }
+    return found.map(parts => parts.join(' ').replace(/\s+/g, ' '));
+}
+/** Everything in the list sections that is not an item, in section order. `ignored`: lines a writer adds. */
+function unreadTextIn(sections, ignored = () => false) {
+    return LIST_SECTIONS.flatMap(({ field, heading: canonical, labelled }) => {
+        const heading = (0, exports.headingReadFor)(sections, canonical);
+        if (heading === undefined)
             return [];
-        return `Not read in "## ${heading}": ${quoted(other)}. A list item starts with "-" or "*".`;
+        // `**In scope:** Checkout` opens a group too, and the text on that line is not an item.
+        const lines = (0, exports.sectionOf)(sections, canonical).map(line => (ignored(line) ? '' : line))
+            .flatMap(line => (field === 'scope' && scopeField(line) ? ['', line] : [line]));
+        const text = textOutsideItems(lines, labelled);
+        return text.length ? [{ field, heading, text, besideItems: itemsOf(lines, labelled).length > 0 }] : [];
     });
+}
+/** One sentence naming text that was not read. */
+const unreadSentence = ({ heading, text }) => `Not read in "## ${heading}", where a list item starts with "-" or "*": ${(0, exports.quoted)(text)}`;
+exports.unreadSentence = unreadSentence;
+/**
+ * For a validator: another kind of list, the text of a section that has no item at all, and an edge
+ * case that says only half. A paragraph beside items is context, as SPEC.md section 5 says, and so is
+ * a line in italics.
+ */
+function unreadWarnings(sections) {
+    const incomplete = itemsOf((0, exports.sectionOf)(sections, 'Edge Cases')).filter(item => !splitEdgeCase(item));
+    return [
+        ...unreadTextIn(sections).flatMap(({ heading, text, besideItems }) => {
+            const meant = text.filter(said => (besideItems ? isOtherListItem(said) : !/^([*_])(?!\1).*\1$/.test(said)));
+            return meant.length ? [(0, exports.unreadSentence)({ heading, text: meant })] : [];
+        }),
+        ...(incomplete.length ? [`Not read in "## Edge Cases", where an item is a scenario and its expected behavior, with ":" or "->" between them: ${(0, exports.quoted)(incomplete)}`] : []),
+    ];
 }
 /** The first few of some items, short enough for a message. */
 const quoted = (items) => items.slice(0, 3)
     .map(item => JSON.stringify(item.length > 80 ? `${item.slice(0, 80)}…` : item)).join(', ')
     + (items.length > 3 ? ` and ${items.length - 3} more` : '');
+exports.quoted = quoted;
 const SEPARATOR = /->|→|:/;
 /**
  * An edge case as its two halves, or null when it states no expected behavior. Bold text at the start
@@ -10364,6 +10427,8 @@ function splitEdgeCase(item) {
     const expectedBehavior = item.slice(at + separator[0].length).trim();
     return expectedBehavior ? { scenario: item.slice(0, at).trim(), expectedBehavior } : null;
 }
+const scopeField = (line) => /^\s*\*\*in scope\b/i.test(line) ? 'inScope'
+    : /^\s*\*\*out of scope\b/i.test(line) ? 'outOfScope' : undefined;
 /**
  * Scope items belong to the label above them. Under any other label, or none, they are ignored: a
  * note must not become a limit, or a permission. They are returned, so a reader can say so.
@@ -10372,7 +10437,7 @@ function scopeOf(lines) {
     const groups = [{ label: '', lines: [] }];
     for (const line of lines) {
         const text = line.trim();
-        const field = /^\*\*in scope\b/i.test(text) ? 'inScope' : /^\*\*out of scope\b/i.test(text) ? 'outOfScope' : undefined;
+        const field = scopeField(line);
         if (field || (0, exports.isLabel)(line))
             groups.push({ label: text.replace(/[*:]/g, '').trim(), field, lines: [] });
         else
@@ -10391,7 +10456,7 @@ function scopeOf(lines) {
     return reading;
 }
 function ignoredScopeWarnings(ignored) {
-    return ignored.map(({ label, items }) => `Not in effect in "## Scope": ${quoted(items)}. `
+    return ignored.map(({ label, items }) => `Not in effect in "## Scope": ${(0, exports.quoted)(items)}. `
         + `${items.length === 1 ? 'It stands' : 'They stand'} under ${label ? `the label ${JSON.stringify(label.slice(0, 80))}` : 'no label'}, `
         + 'and only items directly under "In scope" or "Out of scope" count.');
 }
@@ -10459,7 +10524,7 @@ function normalizeIntentMd(content, parseYaml) {
     if (title)
         doc.title = title;
     // Scalars: frontmatter wins. Lists: a non-empty section wins.
-    const sectionObjective = sectionOf(sections, 'Objective').join('\n').trim();
+    const sectionObjective = (0, exports.sectionOf)(sections, 'Objective').join('\n').trim();
     if (!doc.objective && sectionObjective)
         doc.objective = sectionObjective;
     for (const [field, heading] of [
@@ -10467,21 +10532,21 @@ function normalizeIntentMd(content, parseYaml) {
         ['constraints', 'Constraints'],
         ['healthMetrics', 'Health Metrics'],
     ]) {
-        const fromSection = itemsOf(sectionOf(sections, heading));
+        const fromSection = itemsOf((0, exports.sectionOf)(sections, heading));
         if (fromSection.length)
             doc[field] = fromSection;
     }
     // An item with no expected behavior is not an edge case; it is dropped (SPEC.md 5).
-    const edgeCases = itemsOf(sectionOf(sections, 'Edge Cases')).map(splitEdgeCase).filter(Boolean);
+    const edgeCases = itemsOf((0, exports.sectionOf)(sections, 'Edge Cases')).map(splitEdgeCase).filter(Boolean);
     if (edgeCases.length)
         doc.edgeCases = edgeCases;
     // Verification flattens to an array of strings: labels are readability, not model (SPEC.md 5).
-    const verification = itemsOf(sectionOf(sections, 'Verification'), true);
+    const verification = itemsOf((0, exports.sectionOf)(sections, 'Verification'), true);
     if (verification.length)
         doc.verification = verification;
     // Scope follows the scalar rule: v1.2 defined it only in the frontmatter.
-    const scope = scopeOf(sectionOf(sections, 'Scope'));
-    const warnings = [...scopeWarnings(doc.scope, scope), ...otherListWarnings(sections)];
+    const scope = scopeOf((0, exports.sectionOf)(sections, 'Scope'));
+    const warnings = [...scopeWarnings(doc.scope, scope), ...unreadWarnings(sections)];
     if (Object.keys(scope.scope).length && listsNothing(doc.scope))
         doc.scope = scope.scope;
     return { ok: true, doc, warnings };
