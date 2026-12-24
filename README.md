@@ -6,7 +6,7 @@ Validates that your `intent.md` adheres to the [IntentSpec Schema](https://inten
 
 This repository validates the same format it uses: [read its intent.md](intent.md).
 
-Supports IntentSpec **v1.2**, which adds the optional `scope` and `verification` fields, requires at least one outcome, and checks that evidence anchors resolve to sections that actually exist. The last two are new failure modes, so read [Upgrading to v1.2](#upgrading-to-v12) before you bump.
+Supports IntentSpec **v1.3**. It reads Markdown in both forms the standard defines: every field in the frontmatter, or lists under `##` headings. It does not read JSON files. If you are coming from v1.1, read [Upgrading to v1.2](#upgrading-to-v12) before you bump.
 
 ## Usage
 
@@ -45,6 +45,7 @@ jobs:
 - **Anchor format (v1.1):** evidence `anchors` must match `objective`, `userGoal`, `outcome:N`, `edgeCase:N`, `constraint:N`, or `healthMetric:N` — typos like `outomce:0` fail validation.
 - **Anchor resolution (v1.2):** anchors must point at sections that exist — `outcome:3` in a two-outcome spec fails, as does anchoring `userGoal` when the spec has none.
 - **Unknown fields:** a top-level frontmatter field IntentSpec does not define gets a warning annotation, with a suggestion when it looks like a typo (`edgecases` for `edgeCases`). Warnings never fail the check.
+- **Two different scopes (v1.3):** a `## Scope` section that differs from the frontmatter `scope` gets a warning, because the frontmatter is the one in effect.
 
 ## Why use this?
 
@@ -55,6 +56,7 @@ jobs:
 ## Versions
 
 - `@v1` — floating tag, always points at the latest v1.x release (currently `v1.2.6`). Use this unless you need to pin.
+- `@v1.3.0` — IntentSpec v1.3, not released yet. Reads `## Scope` when the frontmatter has none, reads a list item that wraps over several lines whole, and warns when two scopes differ. The schema is unchanged.
 - `@v1.2.6` — IntentSpec v1.2, current. Warns about top-level frontmatter fields IntentSpec does not define, with a suggestion for likely typos. Which files pass or fail is the same as v1.2.5.
 - `@v1.2.5` — IntentSpec v1.2. Reads the heading aliases in SPEC.md section 2: when `## Objective` is absent, `## Problem` and then `## Why` carry the objective, and `## Proposed outcome` stands in for an absent `## Outcomes`. `## What` is not an alias. A document using the canonical headings validates exactly as under v1.2.4.
 - `@v1.2.4` — IntentSpec v1.2. Runs on Node 24; validation identical to v1.2.3.

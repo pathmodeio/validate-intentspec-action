@@ -64,7 +64,7 @@ const runValidator = (file) => {
 const CASES = [
     { fixture: 'valid-v10.md', code: 0 },
     { fixture: 'valid-v12.md', code: 0 },
-    // SPEC.md section 1 defines two markdown serializations, and section 2 the normalization.
+    // SPEC.md section 3 defines two markdown serializations, and section 5 the normalization.
     // valid-sectioned.md is the standards repo's conformance fixture built from the REAL
     // pathmode-intent OpenSpec template: lists in ## sections, id/status in frontmatter. Until
     // v1.2.0 this Action read frontmatter only and rejected it for "missing" fields it visibly
@@ -76,6 +76,8 @@ const CASES = [
     { fixture: 'invalid-missing-required.md', code: 1, contains: "required property 'outcomes'" },
     { fixture: 'invalid-empty-outcomes.md', code: 1, contains: 'fewer than 1 items' },
     { fixture: 'invalid-anchor-out-of-range.md', code: 1, contains: '"outcome:3" does not resolve' },
+    // v1.3: a section scope is read, and so is a wrapped item.
+    { fixture: 'valid-scope-section.md', code: 0 },
     { fixture: 'invalid-anchor-missing-usergoal.md', code: 1, contains: '"userGoal" targets a field that is not present' },
 ];
 
@@ -97,6 +99,12 @@ const CASES = [
     else fail(`unknown fields in Action mode: exit ${action.code}\n${action.output}`);
     if (!quiet.output.includes('Unknown field')) pass('a spec with only defined fields gets no warning');
     else fail(`unexpected warning\n${quiet.output}`);
+
+    const differs = path.join(__dirname, 'fixtures', 'warns-scope-differs.md');
+    const says = 'The frontmatter is the one in effect.';
+    const [cliScope, actionScope] = [run(['validate', differs], CLI_ENV), run([], { ...CLI_ENV, INPUT_FILE: differs })];
+    if (cliScope.code === 0 && cliScope.output.includes(says) && actionScope.code === 0 && actionScope.output.includes('::warning file=') && actionScope.output.includes(says)) pass('two different scopes warn in both modes, exit 0');
+    else fail(`two different scopes\n${cliScope.output}\n${actionScope.output}`);
 
     const everyField = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'intentspec-fields-')), 'intent.md');
     const defined = Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'src', 'schema.json'), 'utf-8')).properties);
@@ -219,7 +227,7 @@ const DRIFT_CHECKS = [
  *
  * A copy in this repo would pass forever against whatever it was copied at, which is the exact
  * staleness the corpus exists to prevent: it is the artifact holding four implementations of
- * SPEC.md section 2 to one reading of a document, so a stale copy is worse than none. The
+ * SPEC.md section 5 to one reading of a document, so a stale copy is worse than none. The
  * comparison logic (corpus-compare.mjs) stays vendored and reviewed; only the DATA is fetched.
  *
  * A fetch failure is reported and skips these cases rather than passing silently, on the same
@@ -229,10 +237,10 @@ const runNormalizationCorpus = () =>
     fetchJson('https://intentspec.org/normalization-corpus.json')
         .then((corpus) => {
             const { project, diff } = require('./corpus-compare.mjs');
-            const { normalizeMarkdown } = require('../dist/normalize-for-test.js');
+            const { normalizeIntentMd } = require('../dist/normalize-for-test.js');
             const yaml = require('js-yaml');
             for (const c of corpus.cases) {
-                const result = normalizeMarkdown(c.markdown, (y) => yaml.load(y));
+                const result = normalizeIntentMd(c.markdown, (y) => yaml.load(y));
                 if (!result.ok) { fail(`normalization: ${c.name} — did not parse: ${result.error}`); continue; }
                 const problems = diff(c.normalized, project(result.doc, corpus.comparedFields));
                 if (problems.length) fail(`normalization: ${c.name}\n    ${problems.join('\n    ')}`);

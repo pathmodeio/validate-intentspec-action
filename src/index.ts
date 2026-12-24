@@ -14,7 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import { load as parseYaml } from 'js-yaml';
 import Ajv from 'ajv';
-import { normalizeMarkdown } from './normalize';
+import { normalizeIntentMd } from './normalize';
 import { unknownFieldWarnings } from './unknownFields';
 // import addFormats from 'ajv-formats';
 
@@ -75,12 +75,12 @@ const validateIntent = async (file: string) => {
     try {
         const content = fs.readFileSync(filePath, 'utf-8');
 
-        // SPEC.md section 2: validation applies to the NORMALIZED object, not the file. Until
+        // SPEC.md section 6: validation applies to the NORMALIZED object, not the file. Until
         // v1.2.0 this read only the YAML frontmatter, so a conforming sectioned intent.md (the
         // serialization real templates produce) was rejected for "missing" fields it visibly
         // contained. The spec is explicit that a frontmatter-only validator is the defective
         // party, and this Action was that validator.
-        const normalized = normalizeMarkdown(content, (y) => parseYaml(y));
+        const normalized = normalizeIntentMd(content, (y) => parseYaml(y));
         if (!normalized.ok) {
             console.error(chalk.red(`❌ Invalid IntentSpec: ${file}`));
             console.error(chalk.yellow(`- ${normalized.error}`));
@@ -99,9 +99,9 @@ const validateIntent = async (file: string) => {
         const validate = ajv.compile(schema);
         const valid = validate(data);
 
-        // Warnings only: an unknown field never changes the verdict or the exit code. On a runner
+        // Warnings only: they never change the verdict or the exit code. On a runner
         // they are annotations, because nobody opens the log of a passing step.
-        for (const warning of unknownFieldWarnings(data)) {
+        for (const warning of [...unknownFieldWarnings(data), ...normalized.warnings]) {
             if (isGitHubAction) console.log(`::warning file=${commandValue(file).replace(/:/g, '%3A').replace(/,/g, '%2C')}::${commandValue(warning)}`);
             else console.warn(chalk.yellow(`\u26A0 ${warning}`));
         }

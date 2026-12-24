@@ -8,14 +8,14 @@
  * Pathmode CLI uses. Change both together.
  */
 
-/** Every top-level field IntentSpec v1.2 defines. test/run.js holds this to schema.json. */
+/** Every top-level field IntentSpec v1.3 defines. test/run.js holds this to schema.json. */
 export const INTENTSPEC_FIELDS: readonly string[] = [
     'id', 'status', 'version', 'objective', 'problemSeverity', 'userGoal', 'outcomes', 'healthMetrics',
     'verification', 'scope', 'constraints', 'edgeCases', 'evidence', 'strategicAlignment',
     'alignmentNotes', 'createdAt', 'updatedAt',
 ];
 
-/** Defined outside schema.json: the title (SPEC.md section 2), the published intent.md profile, and
+/** Defined outside schema.json: the title (SPEC.md section 5), the published intent.md profile, and
  *  the bookkeeping Pathmode writes. */
 export const FIELDS_BEYOND_SCHEMA: readonly string[] = [
     'title', 'stage',
