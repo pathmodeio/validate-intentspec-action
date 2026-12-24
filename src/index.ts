@@ -15,6 +15,7 @@ import path from 'path';
 import { load as parseYaml } from 'js-yaml';
 import Ajv from 'ajv';
 import { normalizeMarkdown } from './normalize';
+import { unknownFieldWarnings } from './unknownFields';
 // import addFormats from 'ajv-formats';
 
 const program = new Command();
@@ -52,6 +53,9 @@ const resolveAnchorErrors = (data: any): string[] => {
     });
     return errors;
 };
+
+// The file's own text goes into a workflow command, so it must not be able to end the line and start another.
+const commandValue = (text: string) => text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 
 // Detect if running as GitHub Action (using truthiness check)
 const isGitHubAction = !!process.env.GITHUB_ACTIONS || !!process.env.INPUT_FILE;
@@ -94,6 +98,13 @@ const validateIntent = async (file: string) => {
 
         const validate = ajv.compile(schema);
         const valid = validate(data);
+
+        // Warnings only: an unknown field never changes the verdict or the exit code. On a runner
+        // they are annotations, because nobody opens the log of a passing step.
+        for (const warning of unknownFieldWarnings(data)) {
+            if (isGitHubAction) console.log(`::warning file=${commandValue(file).replace(/:/g, '%3A').replace(/,/g, '%2C')}::${commandValue(warning)}`);
+            else console.warn(chalk.yellow(`\u26A0 ${warning}`));
+        }
 
         if (valid) {
             const anchorErrors = resolveAnchorErrors(data);

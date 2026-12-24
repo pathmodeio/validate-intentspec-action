@@ -79,6 +79,41 @@ const CASES = [
     { fixture: 'invalid-anchor-missing-usergoal.md', code: 1, contains: '"userGoal" targets a field that is not present' },
 ];
 
+// Warnings go to stderr in CLI mode and to stdout, as annotations, in Action mode.
+{
+    const { spawnSync } = require('child_process');
+    const run = (args, env) => {
+        const r = spawnSync('node', [path.join(root, 'dist', 'index.js'), ...args], { encoding: 'utf-8', env });
+        return { code: r.status, output: `${r.stdout}${r.stderr}` };
+    };
+    const file = path.join(__dirname, 'fixtures', 'valid-unknown-field.md');
+    const cli = run(['validate', file], CLI_ENV);
+    const action = run([], { ...CLI_ENV, INPUT_FILE: file });
+    const quiet = run(['validate', path.join(__dirname, 'fixtures', 'valid-v12.md')], CLI_ENV);
+    const warned = (r) => r.code === 0 && r.output.includes('Did you mean "edgeCases"?') && r.output.includes('Unknown field "x-team"');
+    if (warned(cli)) pass('unknown fields warn in CLI mode, exit 0');
+    else fail(`unknown fields in CLI mode: exit ${cli.code}\n${cli.output}`);
+    if (warned(action) && action.output.includes('::warning file=')) pass('unknown fields annotate in Action mode, exit 0');
+    else fail(`unknown fields in Action mode: exit ${action.code}\n${action.output}`);
+    if (!quiet.output.includes('Unknown field')) pass('a spec with only defined fields gets no warning');
+    else fail(`unexpected warning\n${quiet.output}`);
+
+    const everyField = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'intentspec-fields-')), 'intent.md');
+    const defined = Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'src', 'schema.json'), 'utf-8')).properties);
+    fs.writeFileSync(everyField, `---\n${defined.map((field) => `${field}: x`).join('\n')}\n---\n`);
+    const all = run(['validate', everyField], CLI_ENV);
+    if (!all.output.includes('Unknown field')) pass('every field in schema.json is known');
+    else fail(`src/unknownFields.ts is behind schema.json\n${all.output}`);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'intentspec-warning-'));
+    const hostile = path.join(tmp, 'intent.md');
+    fs.writeFileSync(hostile, '---\nid: a\nstatus: draft\nobjective: b\noutcomes: [c]\n"x\\n::error::injected": 1\n---\n');
+    const injected = run([], { ...CLI_ENV, INPUT_FILE: hostile });
+    if (injected.code === 0 && !/^::error/m.test(injected.output)) pass('a field name cannot start a workflow command');
+    else fail(`workflow command injected\n${injected.output}`);
+    fs.rmSync(tmp, { recursive: true, force: true });
+}
+
 for (const { fixture, code, contains } of CASES) {
     const result = runValidator(path.join(__dirname, 'fixtures', fixture));
     if (result.code !== code) {

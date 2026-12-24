@@ -9977,6 +9977,7 @@ const path_1 = __importDefault(__nccwpck_require__(6928));
 const js_yaml_1 = __nccwpck_require__(4281);
 const ajv_1 = __importDefault(__nccwpck_require__(2463));
 const normalize_1 = __nccwpck_require__(4240);
+const unknownFields_1 = __nccwpck_require__(8820);
 // import addFormats from 'ajv-formats';
 const program = new commander_1.Command();
 // Anchors must resolve to sections that exist: outcome:3 in a two-outcome spec is
@@ -10014,6 +10015,8 @@ const resolveAnchorErrors = (data) => {
     });
     return errors;
 };
+// The file's own text goes into a workflow command, so it must not be able to end the line and start another.
+const commandValue = (text) => text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 // Detect if running as GitHub Action (using truthiness check)
 const isGitHubAction = !!process.env.GITHUB_ACTIONS || !!process.env.INPUT_FILE;
 program
@@ -10048,6 +10051,14 @@ const validateIntent = async (file) => {
         });
         const validate = ajv.compile(schema);
         const valid = validate(data);
+        // Warnings only: an unknown field never changes the verdict or the exit code. On a runner
+        // they are annotations, because nobody opens the log of a passing step.
+        for (const warning of (0, unknownFields_1.unknownFieldWarnings)(data)) {
+            if (isGitHubAction)
+                console.log(`::warning file=${commandValue(file).replace(/:/g, '%3A').replace(/,/g, '%2C')}::${commandValue(warning)}`);
+            else
+                console.warn(chalk_1.default.yellow(`\u26A0 ${warning}`));
+        }
         if (valid) {
             const anchorErrors = resolveAnchorErrors(data);
             if (anchorErrors.length > 0) {
@@ -10249,6 +10260,73 @@ function normalizeMarkdown(text, parseYaml) {
     if (verification.length)
         doc.verification = verification;
     return { ok: true, doc };
+}
+
+
+/***/ }),
+
+/***/ 8820:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+/**
+ * Unknown top-level frontmatter fields, as warnings.
+ *
+ * IntentSpec section 4 says a validator SHOULD warn about these to catch typos. None did until
+ * 2026-12-24: `edgecases` for `edgeCases` validated clean, so the edge cases were never read.
+ *
+ * A copy of packages/intentspec-format/unknownFields.ts in the Pathmode repository, which the
+ * Pathmode CLI uses. Change both together.
+ */
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.FIELDS_BEYOND_SCHEMA = exports.INTENTSPEC_FIELDS = void 0;
+exports.unknownFieldWarnings = unknownFieldWarnings;
+/** Every top-level field IntentSpec v1.2 defines. test/run.js holds this to schema.json. */
+exports.INTENTSPEC_FIELDS = [
+    'id', 'status', 'version', 'objective', 'problemSeverity', 'userGoal', 'outcomes', 'healthMetrics',
+    'verification', 'scope', 'constraints', 'edgeCases', 'evidence', 'strategicAlignment',
+    'alignmentNotes', 'createdAt', 'updatedAt',
+];
+/** Defined outside schema.json: the title (SPEC.md section 2), the published intent.md profile, and
+ *  the bookkeeping Pathmode writes. */
+exports.FIELDS_BEYOND_SCHEMA = [
+    'title', 'stage',
+    'readiness', 'source', 'specVersion', 'repoBodyRevision', 'syncedBody', 'syncedFields',
+    'origin', 'authorization', 'authorizationNote', 'outcomeMeasurements', 'productChoices',
+    'productChoiceReadinessUnknown', 'intakeReview', 'evidenceCount', 'space', 'severity', 'created', 'updated',
+];
+function editDistance(a, b) {
+    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+        const next = [i];
+        for (let j = 1; j <= b.length; j++) {
+            next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        }
+        row = next;
+    }
+    return row[b.length];
+}
+const plain = (field) => field.toLowerCase().replace(/[^a-z0-9]/g, '');
+function closestField(field) {
+    const name = plain(field);
+    const same = exports.INTENTSPEC_FIELDS.find(candidate => plain(candidate) === name);
+    if (same || name.length < 4 || name.length > 40)
+        return same;
+    return exports.INTENTSPEC_FIELDS
+        .map(candidate => ({ candidate, distance: editDistance(name, plain(candidate)) }))
+        .filter(({ candidate, distance }) => distance <= (plain(candidate).length > 5 ? 2 : 1))
+        .sort((a, b) => a.distance - b.distance)[0]?.candidate;
+}
+/** One sentence per unknown field, in document order. */
+function unknownFieldWarnings(frontmatter) {
+    const known = new Set([...exports.INTENTSPEC_FIELDS, ...exports.FIELDS_BEYOND_SCHEMA]);
+    return Object.keys(frontmatter).filter(field => !known.has(field)).map(field => {
+        const closest = closestField(field);
+        return `Unknown field ${JSON.stringify(field)}. ${closest
+            ? `Did you mean "${closest}"?`
+            : 'IntentSpec does not define it, so other tools may ignore it.'}`;
+    });
 }
 
 
